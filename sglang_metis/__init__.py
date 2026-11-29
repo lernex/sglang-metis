@@ -226,7 +226,10 @@ def _install_processor_loader() -> None:
     """
     import importlib
 
-    from sglang.srt.utils.hf_transformers import processor as hf_processor
+    try:
+        from sglang.srt.utils.hf_transformers import processor as hf_processor
+    except ImportError:  # an SGLang that keeps get_processor elsewhere: leave its loader as it is
+        return
 
     original = hf_processor.get_processor
     if getattr(original, "_metis17", False):
