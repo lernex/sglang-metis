@@ -157,13 +157,17 @@ pixels a side, and each tile is encoded on its own.
   0.84 GB of GPU memory from the Mamba state pool. At the default 65,536-token context SGLang
   then has no room for a request, and 32,768 did not fit either, because each request needs
   three state pages.
-* **BF16**: `--cpu-offload-gb 14`, as for text. Its image run is not measured yet.
+* **BF16**: serve it on a 32 GB card. On 16 GB it runs only with `--cpu-offload-gb 14`, which
+  loaded for text but was OOM-killed while loading with images under a 24 GB host cap, so BF16
+  images are not verified end to end. BF16 runs the same vision code as FP8 and NVFP4.
 
-**What was measured** on the RTX 5070 Ti (16 GB), SGLang 0.5.22:
+**What was measured** on the RTX 5070 Ti (16 GB), SGLang 0.5.22. Images are verified end to
+end on FP8 and NVFP4. BF16 shares the vision path and is checked at the component level only:
 
 | Check | Result |
 |---|---|
-| Vision tower and projector against the training-code reference | Seven images, square, wide, tall and tiled (544 x 704), relative error below 1e-3 |
+| Vision tower and projector against the training-code reference, FP32 | Seven images, square, wide, tall and tiled (544 x 704), relative error below 1e-3 |
+| The same tower in BF16 on the GPU, against the same reference | Five images, relative error 4.3% to 8.3%: BF16 rounding through 27 layers. The test bound is 0.15, a sanity bound, not a precision claim |
 | First-token logits against the training-code reference | Not checked: the reference forward could not be loaded in this environment |
 | Cold vs cold, same image, NVFP4 | Largest top-5 logprob gap 0.98; the text-only control gives 0.60 |
 | Throughput, NVFP4, four image requests at once, 128 tokens each | 111 completion tokens a second |

@@ -27,8 +27,10 @@ Metis-1.7 Logos Research Preview, from the first day.
   command: the plugin's own SigLIP2 vision tower and projector, a processor that resizes each
   image to whole 32-pixel cells within 1,048,576 pixels, and the image positions routed with the
   vision biases of the MoE. FP8 needs `--mem-fraction-static 0.88 --context-length 16384` on a
-  16 GB card, and NVFP4 takes `--max-prefill-tokens 4096` for concurrent image requests. The
-  README's Images section has the examples and the measurements.
+  16 GB card, and NVFP4 takes `--max-prefill-tokens 4096` for concurrent image requests. Images
+  are verified end to end on FP8 and NVFP4. BF16 shares the vision path and is checked at the
+  component level only; it needs a 32 GB card to serve. The README's Images section has the
+  examples and the measurements.
 
 Metis-1.6 serves as it did in 0.1.0.
 

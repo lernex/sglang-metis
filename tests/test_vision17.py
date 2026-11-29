@@ -242,6 +242,48 @@ def test_tower_and_projector_match_the_reference(name):
     assert rel < 1e-3, f"relative error {rel:.2e}"
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "sq224_rand",
+        "p43_320x416_grad",
+        "wide_128x384_rand",
+        "tall_512x256_rand",
+        "tiled_544x704_rand",
+    ],
+)
+def test_bf16_tower_and_projector_on_the_gpu_match_the_reference(name):
+    """The served path: the tower and projector in BF16 on the GPU, with BF16 patches, as
+    ``get_image_feature`` runs them. The FP32 test above checks the layout; this one checks that
+    the BF16 path stays near the reference.
+
+    Measured (RTX 5070 Ti, the BF16 public repository's weights): the relative error against the
+    FP32 reference is 4.3% to 8.3% on these five images. That is BF16 activation rounding through
+    27 layers, not a layout error (the FP32 test is below 1e-3). The bound below is a sanity
+    bound on the BF16 path, set after that measurement; it is not a precision claim. Whether the
+    reference itself was computed in BF16 decides what the right target is, and that is not
+    established here."""
+    model_dir = model_dir_17(need_weights=True)
+    if model_dir is None:
+        pytest.skip("no weights: set METIS17_MODEL_DIR")
+    arr, want = _reference(name)
+    state = _vision_state(model_dir)
+    tower = vision.VisionTower(dtype=torch.bfloat16)
+    proj = vision.VisionProjector(dtype=torch.bfloat16)
+    tower.load_state_dict({k[len("vision_tower.") :]: v.to(torch.bfloat16) for k, v in state.items() if k.startswith("vision_tower.")})
+    proj.load_state_dict({k[len("vision_projector.") :]: v.to(torch.bfloat16) for k, v in state.items() if k.startswith("vision_projector.")})
+    tower, proj = tower.cuda().eval(), proj.cuda().eval()
+    image = vision.prepare_image(_pil(arr))
+    with torch.no_grad():
+        got = vision.encode_images(tower, proj, image.patches.to("cuda", torch.bfloat16), image.grids)
+    got = got.float().cpu()
+    want = want.float()
+    assert got.shape == want.shape
+    rel = ((got - want).norm() / want.norm()).item()
+    assert rel < 0.15, f"relative error {rel:.2e}"
+
+
 def _pil(arr: np.ndarray):
     from PIL import Image
 
