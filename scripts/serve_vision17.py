@@ -10,7 +10,8 @@ Checks, in order:
 * each image (every PNG, JPEG or WebP in ``--images``): a one-sentence description at temperature 0,
   and the first output token's top-5 logprobs (``max_tokens=1``), which the reference comparison
   reads;
-* determinism: the first image's logprobs asked twice must match exactly;
+* determinism: the first image's first-token logprobs, asked cold twice (cache flushed) and warm
+  once; cold-vs-cold must match, and the warm gap shows the prefix cache's own effect;
 * throughput: ``--concurrency`` image requests at once, each asking for ``--tokens`` tokens, with
   the prompt and completion tokens per second.
 
@@ -54,6 +55,10 @@ def user_turn(image: Path | None, text: str) -> list[dict]:
         parts.append({"type": "image_url", "image_url": {"url": data_url(image)}})
     parts.append({"type": "text", "text": text})
     return [{"role": "user", "content": parts}]
+
+
+def flush(url: str) -> None:
+    urllib.request.urlopen(urllib.request.Request(url + "/flush_cache", method="POST"), timeout=60).read()
 
 
 def chat(url: str, model: str, messages: list[dict], **kw) -> dict:
@@ -117,13 +122,24 @@ def main() -> None:
         logprobs=True,
         top_logprobs=5,
     )
-    first_again = first_token_top(again)
-    first_once = result["per_image"][images[0].name]["first_token_top5"]
-    result["determinism_first_token_match"] = first_again == first_once
-    # Logprob gap between the two runs over the tokens both list (0.0 when identical).
-    common = {t: lp for t, lp in first_once}
-    gaps = [abs(lp - common[t]) for t, lp in first_again if t in common]
-    result["determinism_max_logprob_gap"] = round(max(gaps), 5) if gaps else None
+    def gap(a, b):
+        common = {t: lp for t, lp in a}
+        gaps = [abs(lp - common[t]) for t, lp in b if t in common]
+        return round(max(gaps), 5) if gaps else None
+
+    # The same request asked cold (the radix cache flushed first) twice, and warm (cache kept).
+    # A cold-vs-cold gap of zero means the image path is deterministic; a warm-vs-cold gap is
+    # the prefix cache's own effect, which the text path has too.
+    probe = user_turn(images[0], DESCRIBE)
+    cold = []
+    for _ in range(2):
+        flush(args.url)
+        cold.append(first_token_top(chat(args.url, args.model, probe, max_tokens=1, logprobs=True, top_logprobs=5)))
+    warm = first_token_top(chat(args.url, args.model, probe, max_tokens=1, logprobs=True, top_logprobs=5))
+    result["first_token_cold_vs_cold_max_logprob_gap"] = gap(cold[0], cold[1])
+    result["first_token_cold_vs_warm_max_logprob_gap"] = gap(cold[0], warm)
+    result["first_token_cold_top5"] = cold[0]
+    result["first_token_warm_top5"] = warm
 
     jobs = [images[i % len(images)] for i in range(args.concurrency)]
     started = time.time()
@@ -150,8 +166,8 @@ def main() -> None:
     }
 
     args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
-    print(json.dumps({k: result[k] for k in ("text_only", "determinism_first_token_match",
-                                             "determinism_max_logprob_gap", "throughput")},
+    print(json.dumps({k: result[k] for k in ("text_only", "first_token_cold_vs_cold_max_logprob_gap",
+                                             "first_token_cold_vs_warm_max_logprob_gap", "throughput")},
                      indent=2, ensure_ascii=False))
 
 
