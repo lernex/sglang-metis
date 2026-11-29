@@ -18,7 +18,7 @@ Installing this package registers, through SGLang's ``sglang.srt.plugins`` entry
   unused token KV cache would take, and the NVFP4 experts on the W4A16 Marlin MoE.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 ARCHITECTURE = "Metis16ForCausalLM"
 ARCHITECTURE_17 = "Metis17ForCausalLM"

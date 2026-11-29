@@ -26,7 +26,7 @@ speaks metis-chat/v1 (1.6) or metis-chat/v2 (1.7).
 ## Install
 
 ```bash
-pip install "sglang-metis>=0.2.0"
+pip install "sglang-metis>=0.3.0"
 ```
 
 It needs SGLang 0.5.22 or newer.

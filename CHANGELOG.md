@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 (2026-11-29)
+
+Images for Metis-1.7 Logos Research Preview.
+
+- **Image input for Metis-1.7** through the OpenAI `image_url` content part, with the same serve
+  command: the plugin's own SigLIP2 vision tower and projector, a processor that resizes each
+  image to whole 32-pixel cells within 1,048,576 pixels, and the image positions routed with the
+  vision biases of the MoE. FP8 needs `--mem-fraction-static 0.88 --context-length 16384` on a
+  16 GB card, and NVFP4 takes `--max-prefill-tokens 4096` for concurrent image requests. Images
+  are verified end to end on FP8 and NVFP4. BF16 shares the vision path and is checked at the
+  component level only; it needs a 32 GB card to serve. The README's Images section has the
+  examples and the measurements.
+
 ## 0.2.0 (2026-11-28)
 
 Metis-1.7 Logos Research Preview, from the first day.
@@ -23,14 +36,6 @@ Metis-1.7 Logos Research Preview, from the first day.
 - The mHC's Sinkhorn balancing runs as one Triton kernel per call instead of a loop of PyTorch
   operations.
 - The package now ships a NOTICE for the Mamba-3 kernels it carries from `mamba_ssm`.
-- **Image input for Metis-1.7** through the OpenAI `image_url` content part, with the same serve
-  command: the plugin's own SigLIP2 vision tower and projector, a processor that resizes each
-  image to whole 32-pixel cells within 1,048,576 pixels, and the image positions routed with the
-  vision biases of the MoE. FP8 needs `--mem-fraction-static 0.88 --context-length 16384` on a
-  16 GB card, and NVFP4 takes `--max-prefill-tokens 4096` for concurrent image requests. Images
-  are verified end to end on FP8 and NVFP4. BF16 shares the vision path and is checked at the
-  component level only; it needs a 32 GB card to serve. The README's Images section has the
-  examples and the measurements.
 
 Metis-1.6 serves as it did in 0.1.0.
 
