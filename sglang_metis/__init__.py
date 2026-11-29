@@ -9,6 +9,8 @@ Installing this package registers, through SGLang's ``sglang.srt.plugins`` entry
 * their hybrid state layouts: per-layer, per-pass Mamba-2 states and KV caches for 1.6; one
   state page per request for 1.7,
 * the ``metis_nvfp4`` quantization method the Metis-1.7 NVFP4 folder is read with,
+* for 1.7, images: a multimodal processor for OpenAI ``image_url`` parts, and the SigLIP2 tower and
+  projector the model splices into the prompt's image pads,
 * the ``metis`` reasoning parser (``--reasoning-parser metis``) and the ``metis`` tool-call
   parser (``--tool-call-parser metis``), which read both chat template versions,
 * for 1.7, the server settings it needs: no overlap scheduling for the host n-gram memory,
@@ -147,6 +149,20 @@ def _install_parser_hooks() -> None:
     OpenAIServingChat._metis_patched = True
 
 
+def _register_multimodal() -> None:
+    """Metis-1.7 takes images. SGLang sends a request through a multimodal processor only for an
+    architecture its list of multimodal models names, and finds the processor by the model class."""
+    from sglang.srt.configs.model_config import multimodal_model_archs
+    from sglang.srt.managers.multimodal_processor import PROCESSOR_MAPPING
+
+    from sglang_metis.model17 import Metis17ForCausalLM
+    from sglang_metis.multimodal17 import Metis17MultimodalProcessor
+
+    if ARCHITECTURE_17 not in multimodal_model_archs:
+        multimodal_model_archs.append(ARCHITECTURE_17)
+    PROCESSOR_MAPPING.setdefault(Metis17ForCausalLM, Metis17MultimodalProcessor)
+
+
 def register() -> None:
     """Entry point SGLang calls in every process before it parses arguments. Idempotent."""
     from sglang.srt.configs.linear_attn_model_registry import (
@@ -205,6 +221,7 @@ def register() -> None:
         model_override_base.register_model_override(ARCHITECTURE_17)(_metis17_overrides)
     _install_prefill_eager()
     _install_wide_slot_fallback()
+    _register_multimodal()
 
     from sglang.srt.function_call.function_call_parser import FunctionCallParser
     from sglang.srt.parser.reasoning_parser import ReasoningParser

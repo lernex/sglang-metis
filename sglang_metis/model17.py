@@ -38,6 +38,8 @@ from sglang.srt.layers.logits_processor import LogitsProcessor
 from sglang.srt.layers.moe.fused_moe_triton import FusedMoE
 from sglang.srt.layers.moe.topk import StandardTopKOutput
 from sglang.srt.layers.vocab_parallel_embedding import ParallelLMHead, VocabParallelEmbedding
+from sglang.srt.managers.mm_utils import prepare_mm_inputs
+from sglang.srt.managers.schedule_batch import Modality
 from sglang.srt.model_executor.forward_batch_info import ForwardBatch
 from sglang.srt.model_executor.forward_context import get_attn_backend
 from sglang.srt.model_loader.weight_utils import default_weight_loader
@@ -46,6 +48,7 @@ from sglang.srt.runtime_context import get_parallel
 from sglang_metis.metis17 import core
 from sglang_metis.metis17.layout import Metis17Layout
 from sglang_metis.metis17.ngram import NgramHost, NgramPrefetch
+from sglang_metis.metis17.vision import PATCH_DIM, VisionProjector, VisionTower, encode_images
 
 BF16 = torch.bfloat16
 NGRAM_FILES = ("ngram_memory.safetensors", "NGRAM_CANONICAL_IDS.uint32")
@@ -233,7 +236,14 @@ class Metis17MoE(nn.Module):
         self.k1 = config.expert_slots
         self.router = _Linear(E + 1, D, f32)
         self.pass_router = _Linear(E + 1, D, f32)
-        self.terms = _Params(selection_bias=((E,), f32), pass_selection_bias=((E,), f32), null_bias=((2,), f32))
+        # Image tokens select experts with their own bias; the two biases stay per pass.
+        self.terms = _Params(
+            selection_bias=((E,), f32),
+            pass_selection_bias=((E,), f32),
+            vision_selection_bias=((E,), f32),
+            pass_vision_selection_bias=((E,), f32),
+            null_bias=((2,), f32),
+        )
         self.latent_down = _Linear(L, D)
         self.latent_norm = _Norm(L)
         self.latent_up = _Linear(D, L)
@@ -252,14 +262,19 @@ class Metis17MoE(nn.Module):
             prefix=f"{prefix}.experts",
         )
 
-    def forward(self, x: torch.Tensor, pss: int) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, pss: int, image_mask: torch.Tensor | None = None) -> torch.Tensor:
         E = self.terms.selection_bias.shape[0]
         router = self.pass_router if pss else self.router
         logits = F.linear(x.float(), router.weight.float())
+        bias = self.terms.pass_selection_bias if pss else self.terms.selection_bias
+        if image_mask is not None:
+            # Per token: an image pad selects with the vision bias, every other token with the text bias.
+            vision = self.terms.pass_vision_selection_bias if pss else self.terms.vision_selection_bias
+            bias = torch.where(image_mask[:, None], vision[None], bias[None])
         if pss == 0:
-            sel, gates = core.route_pass0(logits, self.terms.selection_bias, self.k0)
+            sel, gates = core.route_pass0(logits, bias, self.k0)
         else:
-            sel, gates = core.route_pass1(logits, self.terms.pass_selection_bias, self.terms.null_bias[pss], self.k1)
+            sel, gates = core.route_pass1(logits, bias, self.terms.null_bias[pss], self.k1)
             # A null slot computes nothing: point it at the token's first expert with no weight.
             sel = torch.where(gates > 0, sel, sel[:, :1])
         latent = core.rms(self.latent_down(x), self.latent_norm.weight, 1e-6).to(BF16)
@@ -380,6 +395,10 @@ class Metis17ForCausalLM(nn.Module):
         self.ngram_memory.key_norms = nn.Parameter(torch.empty(sites, D, dtype=BF16), requires_grad=False)
         self.ngram_memory.query_norms = nn.Parameter(torch.empty(sites, D, dtype=BF16), requires_grad=False)
         self.injection = {int(layer): i for i, layer in enumerate(spec.get("injection_layers", []))}
+        # The image path: the SigLIP2 NaFlex tower and its projector. The checkpoints keep them in
+        # BF16 whatever the text weights are quantized to.
+        self.vision_tower = VisionTower(dtype=BF16)
+        self.vision_projector = VisionProjector(dtype=BF16)
         self.lm_head = ParallelLMHead(V, D, quant_config=quant_config, prefix="lm_head")
         self.logits_processor = LogitsProcessor(config)
         self._wkv: torch.Tensor | None = None
@@ -416,10 +435,51 @@ class Metis17ForCausalLM(nn.Module):
             raise RuntimeError(
                 "Metis-1.7 runs prefill eagerly: drop --cuda-graph-backend-prefill (decode still uses CUDA graphs)."
             )
-        hidden = self.model_forward(input_ids, positions, forward_batch, input_embeds)
+        image_mask = None
+        if (
+            input_embeds is None
+            and not forward_batch.forward_mode.is_decode()
+            and forward_batch.contains_mm_inputs()
+        ):
+            # Read the pads before SGLang clamps the ids to the vocabulary.
+            image_mask = self.image_pad_mask(input_ids, forward_batch)
+            input_embeds = prepare_mm_inputs(
+                input_ids,
+                forward_batch,
+                self,
+                {},
+                multimodal_model=self,
+                data_embedding_funcs={Modality.IMAGE: self.get_image_feature},
+            )
+        hidden = self.model_forward(input_ids, positions, forward_batch, input_embeds, image_mask)
         return self.logits_processor(input_ids, hidden, self.lm_head, forward_batch)
 
-    def model_forward(self, input_ids, positions, forward_batch, input_embeds=None) -> torch.Tensor:
+    # ------------------------------------------------------------------ images
+
+    @staticmethod
+    def image_pad_mask(input_ids: torch.Tensor, forward_batch: ForwardBatch) -> torch.Tensor | None:
+        """Which tokens of this step are image pads: their ids are the images' pad values."""
+        pads = [
+            item.pad_value
+            for mm in forward_batch.mm_inputs
+            if mm is not None
+            for item in mm.mm_items
+            if item.modality == Modality.IMAGE
+        ]
+        if not pads:
+            return None
+        return torch.isin(input_ids, torch.tensor(pads, dtype=input_ids.dtype, device=input_ids.device))
+
+    def get_image_feature(self, items) -> torch.Tensor:
+        """The image embeddings of the items, in order: one row per image token of each."""
+        device = self.embed_tokens.weight.device
+        patches = torch.cat([item.feature.reshape(-1, PATCH_DIM) for item in items])
+        grids = [(int(h), int(w)) for item in items for h, w in item.image_grids.tolist()]
+        features = encode_images(self.vision_tower, self.vision_projector, patches.to(device, BF16), grids)
+        return features.to(self.embed_tokens.weight.dtype)
+
+    def model_forward(self, input_ids, positions, forward_batch, input_embeds=None,
+                      image_mask: torch.Tensor | None = None) -> torch.Tensor:
         c = self.config
         emb = input_embeds if input_embeds is not None else self.embed_tokens(input_ids)
         T = emb.shape[0]
@@ -459,7 +519,7 @@ class Metis17ForCausalLM(nn.Module):
                 streams = core.mhc_write(mixed, wr, out, rs)
                 conn = block.pass_moe_connection if pss else block.moe_connection
                 h2, mixed2, wr2 = core.mhc_read(streams, conn.terms(), block.moe_norm.weight[pss], it)
-                streams = core.mhc_write(mixed2, wr2, block.moe(h2, pss), rs)
+                streams = core.mhc_write(mixed2, wr2, block.moe(h2, pss, image_mask), rs)
                 if pss == 0:
                     p0.append(streams)
             if pss == 0:
@@ -474,7 +534,7 @@ class Metis17ForCausalLM(nn.Module):
     @staticmethod
     def map_checkpoint_name(name: str) -> str | None:
         """The parameter a checkpoint tensor loads into, or None for tensors text serving skips."""
-        if name.startswith(("vision_", "ngram_memory.tables.")) or name.endswith(("vision_selection_bias",)):
+        if name.startswith("ngram_memory.tables."):
             return None
         if ".moe.local_experts." in name:
             base, _, rest = name.partition(".moe.local_experts.")
@@ -491,7 +551,9 @@ class Metis17ForCausalLM(nn.Module):
         head, _, leaf = name.rpartition(".")
         if head.endswith("mixer") and leaf in ("dt_bias", "C_bias", "B_bias", "D"):
             return f"{head}.terms.{leaf}"
-        if head.endswith(".moe") and leaf in ("selection_bias", "pass_selection_bias", "null_bias"):
+        if head.endswith(".moe") and leaf in (
+            "selection_bias", "pass_selection_bias", "vision_selection_bias", "pass_vision_selection_bias", "null_bias",
+        ):
             return f"{head}.terms.{leaf}"
         return name
 

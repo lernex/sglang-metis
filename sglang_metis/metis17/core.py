@@ -108,7 +108,8 @@ def mhc_write(mixed: torch.Tensor, write: torch.Tensor, update: torch.Tensor, re
 
 
 def route_pass0(logits: torch.Tensor, selection_bias: torch.Tensor, k: int):
-    E = selection_bias.shape[0]
+    """``selection_bias`` is [E], or [T, E] when tokens select with different biases (images)."""
+    E = selection_bias.shape[-1]
     sig = torch.sigmoid(logits[:, :E])
     sel = torch.topk(sig + selection_bias.float(), k, dim=-1).indices
     chosen = sig.gather(1, sel)
@@ -118,8 +119,9 @@ def route_pass0(logits: torch.Tensor, selection_bias: torch.Tensor, k: int):
 
 def route_pass1(logits: torch.Tensor, selection_bias: torch.Tensor, null_bias: torch.Tensor, slots: int):
     """``slots`` slots by sigmoid plus bias; a slot whose margin over the null logit is at most
-    ``null_bias`` computes nothing and its share of the gate mass goes to no expert."""
-    E = selection_bias.shape[0]
+    ``null_bias`` computes nothing and its share of the gate mass goes to no expert.
+    ``selection_bias`` is [E] or [T, E], as in route_pass0."""
+    E = selection_bias.shape[-1]
     sig = torch.sigmoid(logits[:, :E])
     top = torch.topk(sig + selection_bias.float(), slots, dim=-1)
     sel = top.indices

@@ -28,12 +28,19 @@ def _metis_model(model_runner):
     return model or None
 
 
+IMAGE_PAD_TOKEN_ID = 36
+
+
 def _token(req, i: int, n_prompt: int) -> int:
     return int(req.origin_input_ids[i]) if i < n_prompt else int(req.output_ids[i - n_prompt])
 
 
-def host_inputs(batch, depth: int):
-    """(token ids [T], per-request starts [R], lookback ids [R, depth] oldest first, -1 for none)."""
+def host_inputs(batch, depth: int, vocab: int):
+    """(token ids [T], per-request starts [R], lookback ids [R, depth] oldest first, -1 for none).
+
+    An image's pad tokens reach the scheduler as per-image pad values (at or above the vocabulary);
+    the n-gram memory hashes the image pad token they stand for, as training did.
+    """
     reqs = batch.reqs
     decode = batch.forward_mode.is_decode()
     ids: list[int] = []
@@ -56,7 +63,10 @@ def host_inputs(batch, depth: int):
             i = first - depth + j
             if i >= 0:
                 look[r, j] = _token(req, i, n_prompt)
-    return np.asarray(ids, dtype=np.int64), starts, look
+    tokens = np.asarray(ids, dtype=np.int64)
+    tokens[tokens >= vocab] = IMAGE_PAD_TOKEN_ID
+    look[look >= vocab] = IMAGE_PAD_TOKEN_ID
+    return tokens, starts, look
 
 
 def install() -> None:
@@ -73,7 +83,9 @@ def install() -> None:
         if batch is not None:
             model = _metis_model(self.model_runner)
             if model is not None and not batch.forward_mode.is_idle() and batch.reqs:
-                ids, starts, look = host_inputs(batch, model.ngram.host.max_order - 1)
+                ids, starts, look = host_inputs(
+                    batch, model.ngram.host.max_order - 1, model.config.vocab_size
+                )
                 model.ngram_begin(ids, starts, look)
         return generate(self, batch, *args, **kwargs)
 
