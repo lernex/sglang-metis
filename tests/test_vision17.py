@@ -246,3 +246,14 @@ def _pil(arr: np.ndarray):
     from PIL import Image
 
     return Image.fromarray(arr, mode="RGB")
+
+
+def test_metis_chat_templates_keep_their_parts_lists():
+    # SGLang reads a template as text-only unless it names an image and drops image parts, so the
+    # Metis-chat templates must come back as "openai" (parts lists kept), and others as before.
+    from sglang.srt.parser import template_manager
+
+    metis = "{# metis-chat/v2, the Metis-1.7 chat template #}{{ messages }}"
+    assert template_manager.detect_jinja_template_content_format(metis) == "openai"
+    plain = "{% for m in messages %}{{ m['content'] }}{% endfor %}"
+    assert template_manager.detect_jinja_template_content_format(plain) == "string"
