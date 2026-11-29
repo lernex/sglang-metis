@@ -1,0 +1,10 @@
+sglang-metis
+Copyright 2026 Lernex
+
+This product includes software developed by Dao AI Lab and Goombalab as part of mamba_ssm
+(https://github.com/state-spaces/mamba), licensed under the Apache License, Version 2.0:
+the Mamba-3 Triton kernels in sglang_metis/metis17/kernels (angle_dt.py, mamba3_siso_fwd.py and
+mamba3_utils.py), with their imports made package-relative and the einops dependency removed,
+and mamba3_step.py, adapted from its mamba3_siso_step.py to read and write each sequence's
+state in place.
+Copyright (c) 2025, Dao AI Lab, Goombalab.

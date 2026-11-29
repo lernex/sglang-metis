@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sglang-metis"
-version = "0.1.0"
-description = "SGLang support for Lernex's Metis-1.6 models (Logos and Praxis)"
+version = "0.2.0"
+description = "SGLang support for Lernex's Metis models (Metis-1.6 Logos and Praxis, Metis-1.7 Logos Research Preview)"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Lernex" }]
 requires-python = ">=3.10"
 dependencies = ["sglang>=0.5.22"]
@@ -29,7 +29,7 @@ Models = "https://huggingface.co/Lernex"
 metis = "sglang_metis:register"
 
 [tool.setuptools]
-packages = ["sglang_metis"]
+packages = ["sglang_metis", "sglang_metis.metis17", "sglang_metis.metis17.kernels"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

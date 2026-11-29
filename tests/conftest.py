@@ -25,3 +25,22 @@ def model_dir(*, need_weights: bool = False) -> Path | None:
         return Path(snapshot_download(REPO, allow_patterns=TOKENIZER_FILES))
     except Exception:
         return None
+
+
+REPO_17 = "Lernex/Metis-1.7-Logos-Research-Preview"
+TOKENIZER_FILES_17 = ["tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
+                      "chat_template.jinja", "config.json", "generation_config.json"]
+
+
+def model_dir_17(*, need_weights: bool = False) -> Path | None:
+    """METIS17_MODEL_DIR, else the tokenizer files of Lernex/Metis-1.7-Logos-Research-Preview."""
+    if os.environ.get("METIS17_MODEL_DIR"):
+        return Path(os.environ["METIS17_MODEL_DIR"])
+    if need_weights:
+        return None
+    try:
+        from huggingface_hub import snapshot_download
+
+        return Path(snapshot_download(REPO_17, allow_patterns=TOKENIZER_FILES_17))
+    except Exception:
+        return None
