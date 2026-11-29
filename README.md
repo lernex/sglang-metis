@@ -119,6 +119,66 @@ returns the whole turn as `reasoning_content` with no `content`, as the referenc
 Dromos does. Send the turn after a tool result in direct mode, or read the reasoning when the
 content is empty.
 
+### Images
+
+Metis-1.7 takes images through the OpenAI `image_url` content part, with the same serve command
+as text. The plugin brings its own image processor and vision tower, so it reads no processor
+files from the repository. Put the image before the text in the user turn:
+
+```python
+import base64
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:30000/v1", api_key="EMPTY")
+image = base64.b64encode(open("photo.jpg", "rb").read()).decode()
+
+reply = client.chat.completions.create(
+    model="Lernex/Metis-1.7-Logos-Research-Preview-NVFP4",
+    messages=[{"role": "user", "content": [
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},
+        {"type": "text", "text": "What does the sign say?"},
+    ]}],
+    max_tokens=16384,
+)
+print(reply.choices[0].message.content)
+```
+
+The examples and the tests send base64 data URLs. **Image size.** Each image is scaled to whole
+32-pixel cells inside a 1,048,576-pixel budget, so it costs one token per 32 x 32 pixels and at
+most 1,024 tokens. An image wider or taller than 512 pixels is cut into tiles of at most 512
+pixels a side, and each tile is encoded on its own.
+
+**Flags by repository.**
+
+* **NVFP4**: the serve command above. On a 16 GB card, four image requests prefilled together
+  at the default prefill budget ran out of GPU memory in the MoE; `--max-prefill-tokens 4096`
+  let four run at once.
+* **FP8**: `--mem-fraction-static 0.88 --context-length 16384`. The vision tower takes about
+  0.84 GB of GPU memory from the Mamba state pool. At the default 65,536-token context SGLang
+  then has no room for a request, and 32,768 did not fit either, because each request needs
+  three state pages.
+* **BF16**: `--cpu-offload-gb 14`, as for text. Its image run is not measured yet.
+
+**What was measured** on the RTX 5070 Ti (16 GB), SGLang 0.5.22:
+
+| Check | Result |
+|---|---|
+| Vision tower and projector against the training-code reference | Seven images, square, wide, tall and tiled (544 x 704), relative error below 1e-3 |
+| First-token logits against the training-code reference | Not checked: the reference forward could not be loaded in this environment |
+| Cold vs cold, same image, NVFP4 | Largest top-5 logprob gap 0.98; the text-only control gives 0.60 |
+| Throughput, NVFP4, four image requests at once, 128 tokens each | 111 completion tokens a second |
+| Throughput, FP8 at 16,384 context, one request | 35 completion tokens a second |
+| RealWorldQA, all 765 questions, NVFP4, thinking mode, temperature 0, 4,096 tokens | 45.9% (351 of 765), against 54.9 in the paper |
+
+The first-token distribution is not bit-stable from run to run, for images and for text alike:
+the text control moves by the same order as the image gap, so the cause is the kernels, not the
+image path.
+
+RealWorldQA scores a reply when its first word equals the gold answer. Of the 765 replies, 88
+(11.5%) had no `content` and scored zero, and six stopped at the 4,096-token cap. The client
+kept only the reasoning of those empty replies, so whether they held an answer the parser
+dropped is not known yet. The gap to the paper is open.
+
 ### How Metis-1.7 maps onto SGLang
 
 Metis-1.7 Logos Research Preview runs its 24 layers twice per token, with separate mixers for the second
@@ -190,7 +250,9 @@ decodes about 1.6 tokens a second for one request (see above).
 
 * One GPU: tensor and pipeline parallelism are not supported for Metis-1.7 in this release.
 * Speculative decoding and LoRA adapters are not supported.
-* Text only. The checkpoint's vision encoder is not loaded.
+* Images only, not video or audio. The chat template does not render image parts yet, so the
+  server inserts the image placeholders itself. The image path is measured on NVFP4 and FP8;
+  see the BF16 note above.
 
 ## Metis-1.6
 
@@ -355,6 +417,17 @@ Scripts:
 * `scripts/bench17.py`: Metis-1.7 throughput at several stream counts.
 * `scripts/serve_smoke17.py` and `scripts/serve_smoke.py`: the OpenAI-client checks against a
   running server, for 1.7 and 1.6.
+* `scripts/serve_vision17.py`: the image checks against a running server: a description per
+  image, the first token's top-5 logprobs cold and warm, a text-only control, and concurrent
+  image throughput.
+* `scripts/realworldqa17.py`: a RealWorldQA slice (`--limit 765` for the full set) through a
+  running server, in thinking mode, scored by the first word of the answer.
+
+`tests/test_vision17.py` checks the image sizing, the patch layout, the pixel unshuffle, the
+projector width, the MoE routing bias and the chat-template detection. The prompt-layout tests
+need `METIS17_MODEL_DIR` for the tokenizer. With `METIS17_VISION_REF` (the folder of the
+training-code reference: `images.pt`, `vision_ref.pt`) and `METIS17_MODEL_DIR`, the tower and
+projector are checked against it on seven images.
 * `scripts/smoke.py` and `scripts/make_fp8.py`: the Metis-1.6 checks and FP8 writer.
 
 ## License
