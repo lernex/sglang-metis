@@ -138,8 +138,18 @@ def main() -> None:
     warm = first_token_top(chat(args.url, args.model, probe, max_tokens=1, logprobs=True, top_logprobs=5))
     result["first_token_cold_vs_cold_max_logprob_gap"] = gap(cold[0], cold[1])
     result["first_token_cold_vs_warm_max_logprob_gap"] = gap(cold[0], warm)
-    result["first_token_cold_top5"] = cold[0]
+    result["first_token_cold_top5"] = cold
     result["first_token_warm_top5"] = warm
+
+    # The same probe on text alone: the control for the image path's own variation.
+    text_probe = [{"role": "user", "content": "The capital of France is?"}]
+    text_cold = []
+    for _ in range(2):
+        flush(args.url)
+        text_cold.append(first_token_top(chat(args.url, args.model, text_probe, max_tokens=1, logprobs=True,
+                                              top_logprobs=5)))
+    result["text_first_token_cold_vs_cold_max_logprob_gap"] = gap(text_cold[0], text_cold[1])
+    result["text_first_token_cold_top5"] = text_cold
 
     jobs = [images[i % len(images)] for i in range(args.concurrency)]
     started = time.time()
@@ -167,7 +177,8 @@ def main() -> None:
 
     args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps({k: result[k] for k in ("text_only", "first_token_cold_vs_cold_max_logprob_gap",
-                                             "first_token_cold_vs_warm_max_logprob_gap", "throughput")},
+                                             "first_token_cold_vs_warm_max_logprob_gap",
+                                             "text_first_token_cold_vs_cold_max_logprob_gap", "throughput")},
                      indent=2, ensure_ascii=False))
 
 
