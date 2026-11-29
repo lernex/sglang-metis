@@ -76,9 +76,12 @@ def ask(url: str, model: str, row: dict, max_tokens: int) -> dict:
     choice = reply["choices"][0]
     answer = choice["message"].get("content") or ""
     gold = str(row["answer"]).strip()
+    reasoning = choice["message"].get("reasoning_content") or ""
     return {
         "gold": gold,
         "reply": answer,
+        # An empty reply keeps its reasoning, so the cause is visible in the result file.
+        "reasoning": reasoning[-1500:] if not answer.strip() else None,
         "correct": first_word(answer) == first_word(gold),
         "finish": choice.get("finish_reason"),
         "completion_tokens": reply["usage"]["completion_tokens"],
