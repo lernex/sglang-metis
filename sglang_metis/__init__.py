@@ -162,6 +162,21 @@ def _register_multimodal() -> None:
         multimodal_model_archs.append(ARCHITECTURE_17)
     PROCESSOR_MAPPING.setdefault(Metis17ForCausalLM, Metis17MultimodalProcessor)
 
+    # SGLang reads a chat template as text-only unless it names an image, and then drops image
+    # parts before the processor sees them. Metis-chat templates keep parts lists, so they are
+    # read as "openai" format, and their image parts reach the processor.
+    from sglang.srt.parser import template_manager
+
+    detect = template_manager.detect_jinja_template_content_format
+    if not getattr(detect, "_metis17", False):
+        def detect_jinja_template_content_format(chat_template: str) -> str:
+            if "metis-chat/" in chat_template:
+                return "openai"
+            return detect(chat_template)
+
+        detect_jinja_template_content_format._metis17 = True
+        template_manager.detect_jinja_template_content_format = detect_jinja_template_content_format
+
 
 def register() -> None:
     """Entry point SGLang calls in every process before it parses arguments. Idempotent."""

@@ -57,7 +57,14 @@ def user_turn(image: Path | None, text: str) -> list[dict]:
 
 
 def chat(url: str, model: str, messages: list[dict], **kw) -> dict:
-    body = {"model": model, "messages": messages, "temperature": 0, **kw}
+    # Direct answers: thinking off, so the answer itself is what the budget buys.
+    body = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0,
+        "chat_template_kwargs": {"enable_thinking": False},
+        **kw,
+    }
     started = time.time()
     reply = post(url, body)
     reply["_seconds"] = time.time() - started
