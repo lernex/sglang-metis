@@ -117,9 +117,13 @@ def main() -> None:
         logprobs=True,
         top_logprobs=5,
     )
-    result["determinism_first_token_match"] = first_token_top(again) == result["per_image"][images[0].name][
-        "first_token_top5"
-    ]
+    first_again = first_token_top(again)
+    first_once = result["per_image"][images[0].name]["first_token_top5"]
+    result["determinism_first_token_match"] = first_again == first_once
+    # Logprob gap between the two runs over the tokens both list (0.0 when identical).
+    common = {t: lp for t, lp in first_once}
+    gaps = [abs(lp - common[t]) for t, lp in first_again if t in common]
+    result["determinism_max_logprob_gap"] = round(max(gaps), 5) if gaps else None
 
     jobs = [images[i % len(images)] for i in range(args.concurrency)]
     started = time.time()
@@ -146,7 +150,8 @@ def main() -> None:
     }
 
     args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
-    print(json.dumps({k: result[k] for k in ("text_only", "determinism_first_token_match", "throughput")},
+    print(json.dumps({k: result[k] for k in ("text_only", "determinism_first_token_match",
+                                             "determinism_max_logprob_gap", "throughput")},
                      indent=2, ensure_ascii=False))
 
 
