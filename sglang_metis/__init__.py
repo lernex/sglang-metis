@@ -18,7 +18,7 @@ Installing this package registers, through SGLang's ``sglang.srt.plugins`` entry
   unused token KV cache would take, and the NVFP4 experts on the W4A16 Marlin MoE.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 ARCHITECTURE = "Metis16ForCausalLM"
 ARCHITECTURE_17 = "Metis17ForCausalLM"
@@ -178,6 +178,83 @@ def _register_multimodal() -> None:
         template_manager.detect_jinja_template_content_format = detect_jinja_template_content_format
 
 
+_METIS_ARCHITECTURES = frozenset({ARCHITECTURE, ARCHITECTURE_17})
+_METIS_MODEL_TYPES = frozenset({"metis16", "metis17"})
+
+# Every module that binds SGLang's ``get_processor`` by name at import time. Each gets the plugin's
+# loader in place of the original, since a rebound name in one module does not reach the others.
+_PROCESSOR_CALL_SITES = (
+    "sglang.srt.utils.hf_transformers.processor",
+    "sglang.srt.utils.hf_transformers",
+    "sglang.srt.utils.hf_transformers_utils",
+    "sglang.srt.managers.tp_worker",
+    "sglang.srt.managers.scheduler",
+    "sglang.srt.managers.tokenizer_manager",
+    "sglang.srt.disaggregation.encoder.receiver",
+)
+
+
+def _is_metis_repo(name: str) -> bool:
+    """Whether a local folder or a Hub id holds a Metis checkpoint, from its config.json."""
+    import json
+    from pathlib import Path
+
+    try:
+        if Path(name).is_dir():
+            config_path = Path(name) / "config.json"
+        else:
+            from huggingface_hub import hf_hub_download
+
+            config_path = Path(hf_hub_download(name, "config.json"))
+        config = json.loads(config_path.read_text())
+    except Exception:
+        return False
+    archs = set(config.get("architectures") or [])
+    return bool(archs & _METIS_ARCHITECTURES) or config.get("model_type") in _METIS_MODEL_TYPES
+
+
+def _install_processor_loader() -> None:
+    """Load a Metis checkpoint's processor as its tokenizer, never through ``AutoProcessor``.
+
+    SGLang's ``get_processor`` calls ``AutoProcessor`` on any repository that ships processor
+    files. Those files carry an ``auto_map``, which Transformers reads as custom code unless
+    ``trust_remote_code`` is set, so a Metis repository that gains the Transformers processor
+    would fail to start at the default trust. The plugin's own processor needs only the tokenizer
+    (it runs the vision tower itself), so for a Metis checkpoint SGLang gets the tokenizer, which
+    is the same object it gets for a checkpoint with no processor files. Other models take the
+    original path unchanged.
+    """
+    import importlib
+
+    from sglang.srt.utils.hf_transformers import processor as hf_processor
+
+    original = hf_processor.get_processor
+    if getattr(original, "_metis17", False):
+        return
+
+    def get_processor(tokenizer_name, *args, trust_remote_code=False, **kwargs):
+        if not _is_metis_repo(str(tokenizer_name)):
+            return original(tokenizer_name, *args, trust_remote_code=trust_remote_code, **kwargs)
+        from sglang.srt.utils.hf_transformers.tokenizer import get_tokenizer
+
+        return get_tokenizer(
+            tokenizer_name,
+            tokenizer_mode=kwargs.get("tokenizer_mode", "auto"),
+            trust_remote_code=False,
+            tokenizer_revision=kwargs.get("revision"),
+            tokenizer_backend=kwargs.get("tokenizer_backend", "huggingface"),
+        )
+
+    get_processor._metis17 = True
+    for module_name in _PROCESSOR_CALL_SITES:
+        try:
+            module = importlib.import_module(module_name)
+        except Exception:
+            continue
+        if getattr(module, "get_processor", None) is original:
+            module.get_processor = get_processor
+
+
 def register() -> None:
     """Entry point SGLang calls in every process before it parses arguments. Idempotent."""
     from sglang.srt.configs.linear_attn_model_registry import (
@@ -237,6 +314,7 @@ def register() -> None:
     _install_prefill_eager()
     _install_wide_slot_fallback()
     _register_multimodal()
+    _install_processor_loader()
 
     from sglang.srt.function_call.function_call_parser import FunctionCallParser
     from sglang.srt.parser.reasoning_parser import ReasoningParser

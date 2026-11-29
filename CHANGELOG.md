@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.1 (2026-11-29)
+
+Metis repositories can ship Transformers processor files and still serve at the default trust.
+
+- SGLang never calls `AutoProcessor` for a Metis-1.6 or Metis-1.7 repository. Its processor
+  call, which reads a repository's `auto_map` as custom code unless `--trust-remote-code` is set,
+  now loads the tokenizer for these repositories instead, the object it already gets for a
+  repository with no processor files. The plugin's own image processor and vision tower are used
+  as before. Other models take SGLang's original path.
+- The loader is installed at the call sites SGLang binds `get_processor` in, so a replacement
+  in one module does not leave another on the original.
+- Checked on an RTX 5070 Ti (16 GB): a copy of the NVFP4 repository with the Transformers
+  processor files and their `auto_map` added serves at the default trust. A one-image request (a solid red square) answers
+  "Red", and a text request gives the same greedy tokens as 0.3.0 (`Paris.`), with first-token
+  logprobs within 0.25 of the 0.3.0 run.
+
 ## 0.3.0 (2026-11-29)
 
 Images for Metis-1.7 Logos Research Preview.
